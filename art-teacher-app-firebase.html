@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Art Teacher Studio Manager</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+</head>
+<body class="bg-gradient-to-br from-purple-50 to-pink-50 min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // ⚠️ FIREBASE CONFIGURATION
+        // Replace these values with your own Firebase config
+        // Get this from: Firebase Console → Project Settings → Your apps → Firebase SDK snippet
+        const firebaseConfig = {
+            apiKey: "AIzaSyD3FPEAdG0f8US-MGInsiOz7JPNlvu2_xg",
+            authDomain: "art-course-tracker-4d2ee.firebaseapp.com",
+            databaseURL: "https://art-course-tracker-4d2ee-default-rtdb.firebaseio.com",
+            projectId: "art-course-tracker-4d2ee",
+            storageBucket: "art-course-tracker-4d2ee.firebasestorage.app",
+            messagingSenderId: "716503898295",
+            appId: "1:716503898295:web:f54c733dec3db316349532"
+        };
+
+        // Initialize Firebase
+        let app, database;
+        try {
+            app = firebase.initializeApp(firebaseConfig);
+            database = firebase.database();
+        } catch (error) {
+            console.error("Firebase initialization error:", error);
+        }
+
+        function ArtTeacherApp() {
+            const [activeTab, setActiveTab] = useState('students');
+            const [students, setStudents] = useState([]);
+            const [sessions, setSessions] = useState([]);
+            const [notifications, setNotifications] = useState([]);
+            const [showAddStudent, setShowAddStudent] = useState(false);
+            const [showAddSession, setShowAddSession] = useState(false);
+            const [showAddNotification, setShowAddNotification] = useState(false);
+            const [loading, setLoading] = useState(true);
+            const [firebaseReady, setFirebaseReady] = useState(false);
+            
+            // Authentication states
+            const [isAuthenticated, setIsAuthenticated] = useState(false);
+            const [pinInput, setPinInput] = useState('');
+            const [pinError, setPinError] = useState('');
+            const [showPin, setShowPin] = useState(false);
+            
+            // The correct PIN
+            const CORRECT_PIN = '2*6eight&Seven';
+            
+            // Form states
+            const [newStudent, setNewStudent] = useState({ name: '', email: '', phone: '' });
+            const [newSession, setNewSession] = useState({ 
+                studentId: '', 
+                date: '', 
+                time: '', 
+                duration: '60',
+                paid: false 
+            });
+            const [newNotification, setNewNotification] = useState({
+                type: 'cancellation',
+                studentId: '',
+                message: '',
+                date: ''
+            });
+
+            // Check if user is already authenticated (stored in session)
+            useEffect(() => {
+                const authStatus = sessionStorage.getItem('artTeacherAuth');
+                if (authStatus === 'authenticated') {
+                    setIsAuthenticated(true);
+                }
+            }, []);
+
+            // Handle PIN submission
+            const handlePinSubmit = (e) => {
+                e.preventDefault();
+                if (pinInput === CORRECT_PIN) {
+                    setIsAuthenticated(true);
+                    sessionStorage.setItem('artTeacherAuth', 'authenticated');
+                    setPinError('');
+                    setPinInput('');
+                } else {
+                    setPinError('Incorrect PIN. Please try again.');
+                    setPinInput('');
+                }
+            };
+
+            // Handle logout
+            const handleLogout = () => {
+                if (confirm('Are you sure you want to log out?')) {
+                    setIsAuthenticated(false);
+                    sessionStorage.removeItem('artTeacherAuth');
+                    setPinInput('');
+                    setPinError('');
+                }
+            };
+
+            // Check Firebase connection and load data
+            useEffect(() => {
+                if (!database) {
+                    setLoading(false);
+                    return;
+                }
+
+                setFirebaseReady(true);
+
+                // Set up real-time listeners for students
+                const studentsRef = database.ref('students');
+                studentsRef.on('value', (snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        const studentsArray = Object.keys(data).map(key => ({
+                            id: key,
+                            ...data[key]
+                        }));
+                        setStudents(studentsArray);
+                    } else {
+                        setStudents([]);
+                    }
+                    setLoading(false);
+                });
+
+                // Set up real-time listeners for sessions
+                const sessionsRef = database.ref('sessions');
+                sessionsRef.on('value', (snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        const sessionsArray = Object.keys(data).map(key => ({
+                            id: key,
+                            ...data[key]
+                        }));
+                        setSessions(sessionsArray);
+                    } else {
+                        setSessions([]);
+                    }
+                });
+
+                // Set up real-time listeners for notifications
+                const notificationsRef = database.ref('notifications');
+                notificationsRef.on('value', (snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        const notificationsArray = Object.keys(data).map(key => ({
+                            id: key,
+                            ...data[key]
+                        }));
+                        // Sort by creation date, newest first
+                        notificationsArray.sort((a, b) => 
+                            new Date(b.createdAt) - new Date(a.createdAt)
+                        );
+                        setNotifications(notificationsArray);
+                    } else {
+                        setNotifications([]);
+                    }
+                });
+
+                // Cleanup listeners on unmount
+                return () => {
+                    studentsRef.off();
+                    sessionsRef.off();
+                    notificationsRef.off();
+                };
+            }, []);
+
+            // Add student
+            const handleAddStudent = async () => {
+                if (newStudent.name && database) {
+                    const student = {
+                        ...newStudent,
+                        createdAt: new Date().toISOString()
+                    };
+                    try {
+                        await database.ref('students').push(student);
+                        setNewStudent({ name: '', email: '', phone: '' });
+                        setShowAddStudent(false);
+                    } catch (error) {
+                        console.error('Error adding student:', error);
+                        alert('Failed to add student. Please check your Firebase configuration.');
+                    }
+                }
+            };
+
+            // Delete student
+            const handleDeleteStudent = async (id) => {
+                if (confirm('Are you sure you want to delete this student? This will also remove their sessions.')) {
+                    try {
+                        // Delete student
+                        await database.ref(`students/${id}`).remove();
+                        
+                        // Delete associated sessions
+                        const sessionsSnapshot = await database.ref('sessions')
+                            .orderByChild('studentId')
+                            .equalTo(id)
+                            .once('value');
+                        
+                        const sessionsToDelete = [];
+                        sessionsSnapshot.forEach((child) => {
+                            sessionsToDelete.push(database.ref(`sessions/${child.key}`).remove());
+                        });
+                        await Promise.all(sessionsToDelete);
+                        
+                        // Delete associated notifications
+                        const notificationsSnapshot = await database.ref('notifications')
+                            .orderByChild('studentId')
+                            .equalTo(id)
+                            .once('value');
+                        
+                        const notificationsToDelete = [];
+                        notificationsSnapshot.forEach((child) => {
+                            notificationsToDelete.push(database.ref(`notifications/${child.key}`).remove());
+                        });
+                        await Promise.all(notificationsToDelete);
+                    } catch (error) {
+                        console.error('Error deleting student:', error);
+                        alert('Failed to delete student');
+                    }
+                }
+            };
+
+            // Add session
+            const handleAddSession = async () => {
+                if (newSession.studentId && newSession.date && newSession.time && database) {
+                    const session = {
+                        ...newSession,
+                        createdAt: new Date().toISOString()
+                    };
+                    try {
+                        await database.ref('sessions').push(session);
+                        setNewSession({ studentId: '', date: '', time: '', duration: '60', paid: false });
+                        setShowAddSession(false);
+                    } catch (error) {
+                        console.error('Error adding session:', error);
+                        alert('Failed to add session');
+                    }
+                }
+            };
+
+            // Toggle payment status
+            const togglePayment = async (sessionId) => {
+                const session = sessions.find(s => s.id === sessionId);
+                if (session && database) {
+                    try {
+                        await database.ref(`sessions/${sessionId}`).update({
+                            paid: !session.paid
+                        });
+                    } catch (error) {
+                        console.error('Error updating payment:', error);
+                        alert('Failed to update payment status');
+                    }
+                }
+            };
+
+            // Delete session
+            const handleDeleteSession = async (id) => {
+                if (confirm('Are you sure you want to delete this session?')) {
+                    try {
+                        await database.ref(`sessions/${id}`).remove();
+                    } catch (error) {
+                        console.error('Error deleting session:', error);
+                        alert('Failed to delete session');
+                    }
+                }
+            };
+
+            // Add notification
+            const handleAddNotification = async () => {
+                if (newNotification.studentId && newNotification.message && database) {
+                    const notification = {
+                        ...newNotification,
+                        date: newNotification.date || new Date().toISOString(),
+                        read: false,
+                        createdAt: new Date().toISOString()
+                    };
+                    try {
+                        await database.ref('notifications').push(notification);
+                        setNewNotification({ type: 'cancellation', studentId: '', message: '', date: '' });
+                        setShowAddNotification(false);
+                    } catch (error) {
+                        console.error('Error adding notification:', error);
+                        alert('Failed to add notification');
+                    }
+                }
+            };
+
+            // Mark notification as read
+            const markAsRead = async (id) => {
+                if (database) {
+                    try {
+                        await database.ref(`notifications/${id}`).update({
+                            read: true
+                        });
+                    } catch (error) {
+                        console.error('Error marking as read:', error);
+                        alert('Failed to mark as read');
+                    }
+                }
+            };
+
+            // Delete notification
+            const handleDeleteNotification = async (id) => {
+                try {
+                    await database.ref(`notifications/${id}`).remove();
+                } catch (error) {
+                    console.error('Error deleting notification:', error);
+                    alert('Failed to delete notification');
+                }
+            };
+
+            const getStudentName = (studentId) => {
+                const student = students.find(s => s.id === studentId);
+                return student ? student.name : 'Unknown Student';
+            };
+
+            const getStudentSessions = (studentId) => {
+                return sessions.filter(s => s.studentId === studentId);
+            };
+
+            const getTodaySessions = () => {
+                const today = new Date().toISOString().split('T')[0];
+                return sessions.filter(s => s.date === today);
+            };
+
+            const getUpcomingSessions = () => {
+                const today = new Date().toISOString().split('T')[0];
+                return sessions.filter(s => s.date >= today).sort((a, b) => 
+                    new Date(a.date + ' ' + a.time) - new Date(b.date + ' ' + b.time)
+                );
+            };
+
+            const unreadCount = notifications.filter(n => !n.read).length;
+
+            // Show PIN login screen if not authenticated
+            if (!isAuthenticated) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center p-4">
+                        <div className="bg-white rounded-lg shadow-2xl p-8 max-w-md w-full">
+                            <div className="text-center mb-8">
+                                <div className="text-6xl mb-4">🎨</div>
+                                <h1 className="text-3xl font-bold text-gray-800 mb-2">Art Studio Manager</h1>
+                                <p className="text-gray-600">Enter your PIN to continue</p>
+                            </div>
+                            
+                            <form onSubmit={handlePinSubmit} className="space-y-4">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        PIN
+                                    </label>
+                                    <div className="relative">
+                                        <input
+                                            type={showPin ? "text" : "password"}
+                                            value={pinInput}
+                                            onChange={(e) => setPinInput(e.target.value)}
+                                            className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-purple-500 focus:outline-none text-lg"
+                                            placeholder="Enter PIN"
+                                            autoFocus
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPin(!showPin)}
+                                            className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-700"
+                                        >
+                                            {showPin ? '👁️' : '👁️‍🗨️'}
+                                        </button>
+                                    </div>
+                                    {pinError && (
+                                        <p className="mt-2 text-sm text-red-600 flex items-center gap-1">
+                                            <span>⚠️</span> {pinError}
+                                        </p>
+                                    )}
+                                </div>
+                                
+                                <button
+                                    type="submit"
+                                    className="w-full bg-purple-500 text-white py-3 rounded-lg font-semibold hover:bg-purple-600 transition"
+                                >
+                                    Login
+                                </button>
+                            </form>
+                            
+                            <div className="mt-6 pt-6 border-t text-center text-sm text-gray-500">
+                                <p>🔒 Secure access for authorized teachers only</p>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // Show loading while Firebase initializes
+            if (loading) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center">
+                        <div className="text-center">
+                            <div className="text-4xl mb-4">🎨</div>
+                            <div className="text-xl font-semibold text-gray-700">Loading Art Studio Manager...</div>
+                            <div className="text-sm text-gray-500 mt-2">
+                                {firebaseReady ? 'Connecting to cloud database...' : 'Initializing...'}
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // Show error if Firebase is not configured
+            if (!firebaseReady) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center p-4">
+                        <div className="bg-white rounded-lg shadow-lg p-8 max-w-2xl">
+                            <div className="text-center mb-6">
+                                <div className="text-4xl mb-4">⚠️</div>
+                                <h2 className="text-2xl font-bold text-red-600 mb-4">Firebase Not Configured</h2>
+                                <p className="text-gray-700 mb-4">
+                                    Please follow the setup instructions to configure Firebase.
+                                </p>
+                            </div>
+                            <div className="bg-gray-50 rounded p-4 text-sm text-left">
+                                <h3 className="font-semibold mb-2">Setup Steps:</h3>
+                                <ol className="list-decimal list-inside space-y-2 text-gray-700">
+                                    <li>Go to <a href="https://console.firebase.google.com" target="_blank" className="text-blue-600 underline">Firebase Console</a></li>
+                                    <li>Create a new project</li>
+                                    <li>Enable Realtime Database</li>
+                                    <li>Copy your Firebase config</li>
+                                    <li>Replace the config in this HTML file (line 23-30)</li>
+                                </ol>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen p-4 md:p-8">
+                    <div className="max-w-6xl mx-auto">
+                        {/* Header */}
+                        <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
+                            <div className="flex justify-between items-start">
+                                <div>
+                                    <h1 className="text-3xl font-bold text-gray-800 mb-2">🎨 Art Studio Manager</h1>
+                                    <p className="text-gray-600">Track students, sessions, and stay organized</p>
+                                </div>
+                                <div className="text-right space-y-2">
+                                    <div className="flex items-center gap-2 text-sm text-green-600">
+                                        <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+                                        Cloud Sync Active
+                                    </div>
+                                    <button
+                                        onClick={handleLogout}
+                                        className="text-sm text-gray-600 hover:text-red-600 underline"
+                                    >
+                                        Logout
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Stats Overview */}
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                            <div className="bg-white rounded-lg shadow p-4">
+                                <div className="text-sm text-gray-600">Total Students</div>
+                                <div className="text-2xl font-bold text-purple-600">{students.length}</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow p-4">
+                                <div className="text-sm text-gray-600">Today's Sessions</div>
+                                <div className="text-2xl font-bold text-blue-600">{getTodaySessions().length}</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow p-4">
+                                <div className="text-sm text-gray-600">Unpaid Sessions</div>
+                                <div className="text-2xl font-bold text-orange-600">
+                                    {sessions.filter(s => !s.paid).length}
+                                </div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow p-4">
+                                <div className="text-sm text-gray-600">Notifications</div>
+                                <div className="text-2xl font-bold text-red-600">{unreadCount}</div>
+                            </div>
+                        </div>
+
+                        {/* Navigation Tabs */}
+                        <div className="bg-white rounded-lg shadow-lg mb-6">
+                            <div className="flex border-b">
+                                <button
+                                    onClick={() => setActiveTab('students')}
+                                    className={`flex-1 py-4 px-6 font-semibold ${
+                                        activeTab === 'students'
+                                            ? 'border-b-2 border-purple-500 text-purple-600'
+                                            : 'text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    👥 Students
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('sessions')}
+                                    className={`flex-1 py-4 px-6 font-semibold ${
+                                        activeTab === 'sessions'
+                                            ? 'border-b-2 border-purple-500 text-purple-600'
+                                            : 'text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    📅 Sessions & Payments
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('notifications')}
+                                    className={`flex-1 py-4 px-6 font-semibold relative ${
+                                        activeTab === 'notifications'
+                                            ? 'border-b-2 border-purple-500 text-purple-600'
+                                            : 'text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    🔔 Notifications
+                                    {unreadCount > 0 && (
+                                        <span className="absolute top-2 right-2 bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center">
+                                            {unreadCount}
+                                        </span>
+                                    )}
+                                </button>
+                            </div>
+
+                            {/* Tab Content */}
+                            <div className="p-6">
+                                {/* Students Tab */}
+                                {activeTab === 'students' && (
+                                    <div>
+                                        <div className="flex justify-between items-center mb-6">
+                                            <h2 className="text-2xl font-bold text-gray-800">My Students</h2>
+                                            <button
+                                                onClick={() => setShowAddStudent(!showAddStudent)}
+                                                className="bg-purple-500 text-white px-4 py-2 rounded-lg hover:bg-purple-600 transition"
+                                            >
+                                                + Add Student
+                                            </button>
+                                        </div>
+
+                                        {/* Add Student Form */}
+                                        {showAddStudent && (
+                                            <div className="bg-purple-50 p-4 rounded-lg mb-6">
+                                                <h3 className="font-semibold mb-3">Add New Student</h3>
+                                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Student Name *"
+                                                        value={newStudent.name}
+                                                        onChange={(e) => setNewStudent({...newStudent, name: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    />
+                                                    <input
+                                                        type="email"
+                                                        placeholder="Email"
+                                                        value={newStudent.email}
+                                                        onChange={(e) => setNewStudent({...newStudent, email: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    />
+                                                    <input
+                                                        type="tel"
+                                                        placeholder="Phone"
+                                                        value={newStudent.phone}
+                                                        onChange={(e) => setNewStudent({...newStudent, phone: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    />
+                                                </div>
+                                                <div className="flex gap-2 mt-3">
+                                                    <button
+                                                        onClick={handleAddStudent}
+                                                        className="bg-purple-500 text-white px-4 py-2 rounded-lg hover:bg-purple-600"
+                                                    >
+                                                        Save Student
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setShowAddStudent(false)}
+                                                        className="bg-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-400"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Students List */}
+                                        <div className="space-y-4">
+                                            {students.length === 0 ? (
+                                                <div className="text-center py-12 text-gray-500">
+                                                    <p className="text-lg">No students yet</p>
+                                                    <p className="text-sm">Click "Add Student" to get started</p>
+                                                </div>
+                                            ) : (
+                                                students.map(student => {
+                                                    const studentSessions = getStudentSessions(student.id);
+                                                    const unpaidSessions = studentSessions.filter(s => !s.paid).length;
+                                                    
+                                                    return (
+                                                        <div key={student.id} className="bg-white border rounded-lg p-4 hover:shadow-md transition">
+                                                            <div className="flex justify-between items-start">
+                                                                <div className="flex-1">
+                                                                    <h3 className="text-lg font-semibold text-gray-800">{student.name}</h3>
+                                                                    <div className="text-sm text-gray-600 mt-1 space-y-1">
+                                                                        {student.email && <div>📧 {student.email}</div>}
+                                                                        {student.phone && <div>📱 {student.phone}</div>}
+                                                                    </div>
+                                                                    <div className="flex gap-4 mt-2 text-sm">
+                                                                        <span className="text-blue-600">
+                                                                            {studentSessions.length} total sessions
+                                                                        </span>
+                                                                        {unpaidSessions > 0 && (
+                                                                            <span className="text-orange-600 font-semibold">
+                                                                                {unpaidSessions} unpaid
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                                <button
+                                                                    onClick={() => handleDeleteStudent(student.id)}
+                                                                    className="text-red-500 hover:text-red-700 text-sm"
+                                                                >
+                                                                    Delete
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Sessions Tab */}
+                                {activeTab === 'sessions' && (
+                                    <div>
+                                        <div className="flex justify-between items-center mb-6">
+                                            <h2 className="text-2xl font-bold text-gray-800">Sessions & Payment Tracking</h2>
+                                            <button
+                                                onClick={() => setShowAddSession(!showAddSession)}
+                                                className="bg-purple-500 text-white px-4 py-2 rounded-lg hover:bg-purple-600 transition"
+                                            >
+                                                + Add Session
+                                            </button>
+                                        </div>
+
+                                        {/* Add Session Form */}
+                                        {showAddSession && (
+                                            <div className="bg-purple-50 p-4 rounded-lg mb-6">
+                                                <h3 className="font-semibold mb-3">Schedule New Session</h3>
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                    <select
+                                                        value={newSession.studentId}
+                                                        onChange={(e) => setNewSession({...newSession, studentId: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    >
+                                                        <option value="">Select Student *</option>
+                                                        {students.map(student => (
+                                                            <option key={student.id} value={student.id}>
+                                                                {student.name}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                    <input
+                                                        type="date"
+                                                        value={newSession.date}
+                                                        onChange={(e) => setNewSession({...newSession, date: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    />
+                                                    <input
+                                                        type="time"
+                                                        value={newSession.time}
+                                                        onChange={(e) => setNewSession({...newSession, time: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    />
+                                                    <select
+                                                        value={newSession.duration}
+                                                        onChange={(e) => setNewSession({...newSession, duration: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    >
+                                                        <option value="30">30 minutes</option>
+                                                        <option value="60">60 minutes</option>
+                                                        <option value="90">90 minutes</option>
+                                                        <option value="120">120 minutes</option>
+                                                    </select>
+                                                </div>
+                                                <div className="flex gap-2 mt-3">
+                                                    <button
+                                                        onClick={handleAddSession}
+                                                        className="bg-purple-500 text-white px-4 py-2 rounded-lg hover:bg-purple-600"
+                                                    >
+                                                        Save Session
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setShowAddSession(false)}
+                                                        className="bg-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-400"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Sessions List */}
+                                        <div className="space-y-4">
+                                            {getUpcomingSessions().length === 0 ? (
+                                                <div className="text-center py-12 text-gray-500">
+                                                    <p className="text-lg">No sessions scheduled</p>
+                                                    <p className="text-sm">Click "Add Session" to schedule one</p>
+                                                </div>
+                                            ) : (
+                                                getUpcomingSessions().map(session => {
+                                                    const isToday = session.date === new Date().toISOString().split('T')[0];
+                                                    
+                                                    return (
+                                                        <div 
+                                                            key={session.id} 
+                                                            className={`border rounded-lg p-4 ${
+                                                                isToday ? 'bg-blue-50 border-blue-300' : 'bg-white'
+                                                            } hover:shadow-md transition`}
+                                                        >
+                                                            <div className="flex justify-between items-start">
+                                                                <div className="flex-1">
+                                                                    <div className="flex items-center gap-2 mb-2">
+                                                                        <h3 className="text-lg font-semibold text-gray-800">
+                                                                            {getStudentName(session.studentId)}
+                                                                        </h3>
+                                                                        {isToday && (
+                                                                            <span className="bg-blue-500 text-white text-xs px-2 py-1 rounded">
+                                                                                TODAY
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="text-sm text-gray-600 space-y-1">
+                                                                        <div>📅 {new Date(session.date).toLocaleDateString('en-US', { 
+                                                                            weekday: 'long', 
+                                                                            year: 'numeric', 
+                                                                            month: 'long', 
+                                                                            day: 'numeric' 
+                                                                        })}</div>
+                                                                        <div>🕐 {session.time} ({session.duration} minutes)</div>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="flex flex-col items-end gap-2">
+                                                                    <button
+                                                                        onClick={() => togglePayment(session.id)}
+                                                                        className={`px-4 py-2 rounded-lg font-semibold transition ${
+                                                                            session.paid
+                                                                                ? 'bg-green-500 text-white hover:bg-green-600'
+                                                                                : 'bg-orange-500 text-white hover:bg-orange-600'
+                                                                        }`}
+                                                                    >
+                                                                        {session.paid ? '✓ Paid' : '$ Unpaid'}
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => handleDeleteSession(session.id)}
+                                                                        className="text-red-500 hover:text-red-700 text-sm"
+                                                                    >
+                                                                        Delete
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Notifications Tab */}
+                                {activeTab === 'notifications' && (
+                                    <div>
+                                        <div className="flex justify-between items-center mb-6">
+                                            <h2 className="text-2xl font-bold text-gray-800">Notifications</h2>
+                                            <button
+                                                onClick={() => setShowAddNotification(!showAddNotification)}
+                                                className="bg-purple-500 text-white px-4 py-2 rounded-lg hover:bg-purple-600 transition"
+                                            >
+                                                + Add Notification
+                                            </button>
+                                        </div>
+
+                                        {/* Add Notification Form */}
+                                        {showAddNotification && (
+                                            <div className="bg-purple-50 p-4 rounded-lg mb-6">
+                                                <h3 className="font-semibold mb-3">Create Notification</h3>
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                    <select
+                                                        value={newNotification.type}
+                                                        onChange={(e) => setNewNotification({...newNotification, type: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    >
+                                                        <option value="cancellation">Cancellation</option>
+                                                        <option value="reschedule">Reschedule</option>
+                                                        <option value="reminder">Reminder</option>
+                                                        <option value="other">Other</option>
+                                                    </select>
+                                                    <select
+                                                        value={newNotification.studentId}
+                                                        onChange={(e) => setNewNotification({...newNotification, studentId: e.target.value})}
+                                                        className="px-4 py-2 border rounded-lg"
+                                                    >
+                                                        <option value="">Select Student *</option>
+                                                        {students.map(student => (
+                                                            <option key={student.id} value={student.id}>
+                                                                {student.name}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                                <textarea
+                                                    placeholder="Message *"
+                                                    value={newNotification.message}
+                                                    onChange={(e) => setNewNotification({...newNotification, message: e.target.value})}
+                                                    className="w-full px-4 py-2 border rounded-lg mt-3"
+                                                    rows="3"
+                                                />
+                                                <div className="flex gap-2 mt-3">
+                                                    <button
+                                                        onClick={handleAddNotification}
+                                                        className="bg-purple-500 text-white px-4 py-2 rounded-lg hover:bg-purple-600"
+                                                    >
+                                                        Add Notification
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setShowAddNotification(false)}
+                                                        className="bg-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-400"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Notifications List */}
+                                        <div className="space-y-4">
+                                            {notifications.length === 0 ? (
+                                                <div className="text-center py-12 text-gray-500">
+                                                    <p className="text-lg">No notifications</p>
+                                                    <p className="text-sm">You'll see cancellations and reschedules here</p>
+                                                </div>
+                                            ) : (
+                                                notifications.map(notification => {
+                                                    const typeEmoji = {
+                                                        cancellation: '❌',
+                                                        reschedule: '🔄',
+                                                        reminder: '⏰',
+                                                        other: '📌'
+                                                    };
+                                                    
+                                                    const typeColor = {
+                                                        cancellation: 'bg-red-50 border-red-300',
+                                                        reschedule: 'bg-blue-50 border-blue-300',
+                                                        reminder: 'bg-yellow-50 border-yellow-300',
+                                                        other: 'bg-gray-50 border-gray-300'
+                                                    };
+
+                                                    return (
+                                                        <div 
+                                                            key={notification.id} 
+                                                            className={`border rounded-lg p-4 ${
+                                                                notification.read ? 'bg-white' : typeColor[notification.type]
+                                                            } hover:shadow-md transition`}
+                                                        >
+                                                            <div className="flex justify-between items-start">
+                                                                <div className="flex-1">
+                                                                    <div className="flex items-center gap-2 mb-2">
+                                                                        <span className="text-2xl">{typeEmoji[notification.type]}</span>
+                                                                        <h3 className="text-lg font-semibold text-gray-800 capitalize">
+                                                                            {notification.type}
+                                                                        </h3>
+                                                                        {!notification.read && (
+                                                                            <span className="bg-red-500 text-white text-xs px-2 py-1 rounded">
+                                                                                NEW
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <p className="text-sm text-gray-600 mb-2">
+                                                                        <strong>{getStudentName(notification.studentId)}</strong>
+                                                                    </p>
+                                                                    <p className="text-gray-700">{notification.message}</p>
+                                                                    <p className="text-xs text-gray-500 mt-2">
+                                                                        {new Date(notification.createdAt).toLocaleString()}
+                                                                    </p>
+                                                                </div>
+                                                                <div className="flex flex-col gap-2">
+                                                                    {!notification.read && (
+                                                                        <button
+                                                                            onClick={() => markAsRead(notification.id)}
+                                                                            className="text-blue-600 hover:text-blue-800 text-sm"
+                                                                        >
+                                                                            Mark Read
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        onClick={() => handleDeleteNotification(notification.id)}
+                                                                        className="text-red-500 hover:text-red-700 text-sm"
+                                                                    >
+                                                                        Delete
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<ArtTeacherApp />, document.getElementById('root'));
+    </script>
+</body>
+</html>
